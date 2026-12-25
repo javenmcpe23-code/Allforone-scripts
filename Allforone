@@ -1,0 +1,931 @@
+-- ALLFORONE Hub: Chams + FPS/Ping Monitor + Head Hitbox (NPC + Players)
+-- Rayfield Gen2 | Client-side only | Optimized
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- ========== LOAD RAYFIELD GEN2 ==========
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
+
+-- ============================================================
+-- SETTINGS
+-- ============================================================
+
+local ChamsEnabled = true
+local ChamsColor = Color3.fromRGB(255, 0, 0)
+local ChamsTransparency = 1
+local HighlightObjects = {}
+
+local FPSTextColor = Color3.fromRGB(0, 255, 128)
+local PingTextColor = Color3.fromRGB(255, 200, 0)
+
+local NPCHitboxEnabled = false
+local PlayerHitboxEnabled = false
+local HITBOX_SIZE = 20
+local HITBOX_TRANSPARENCY = 0.5   -- unified for both NPC + Player
+local MIN_SIZE, MAX_SIZE = 2, 30
+local MIN_TRANS, MAX_TRANS = 0, 1
+local TARGET_PARTS = { "Head" }
+local PART_SIZE_MULTIPLIERS = { Head = 1.0 }
+local modifiedNPC = {}
+local modifiedPlayer = {}
+
+-- ============================================================
+-- BUILD GUI IMMEDIATELY (no Subtitle)
+-- ============================================================
+
+local Window = Rayfield:CreateWindow({
+    Name = "ALLFORONE",
+    LoadingTitle = "ALLFORONE",
+    LoadingSubtitle = "by Rayfield Gen2",
+    ConfigurationSaving = { Enabled = false },
+    KeySystem = false,
+})
+
+-- ============================================================
+-- BOLD LIGHT-WHITE TITLE + BIGGER PERMANENT NOTE UNDER IT
+-- ============================================================
+
+task.defer(function()
+    task.wait(0.2)
+    local gui = gethui and gethui() or game:GetService("CoreGui")
+    local searchRoot = gui
+
+    local function findTitle(container)
+        for _, obj in ipairs(container:GetDescendants()) do
+            if obj:IsA("TextLabel") and obj.Text == "ALLFORONE" then
+                return obj
+            end
+        end
+        return nil
+    end
+
+    local titleLabel = findTitle(searchRoot)
+    if not titleLabel then
+        searchRoot = LocalPlayer:WaitForChild("PlayerGui")
+        titleLabel = findTitle(searchRoot)
+    end
+
+    if not titleLabel then return end
+
+    -- Apply bold light-white style to title
+    titleLabel.Font = Enum.Font.GothamBold
+    titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    titleLabel.TextStrokeTransparency = 0.6
+    titleLabel.TextStrokeColor3 = Color3.fromRGB(255, 255, 255)
+
+    -- Add a permanent note label right under the title (bigger)
+    local noteLabel = Instance.new("TextLabel")
+    noteLabel.Name = "AllForOne_Note"
+    noteLabel.AnchorPoint = Vector2.new(0, 0)
+    noteLabel.Position = UDim2.new(0, 12, 1, 2)
+    noteLabel.Size = UDim2.new(1, -24, 0, 18)
+    noteLabel.BackgroundTransparency = 1
+    noteLabel.Font = Enum.Font.Gotham
+    noteLabel.TextSize = 12
+    noteLabel.TextColor3 = Color3.fromRGB(230, 230, 230)
+    noteLabel.TextTransparency = 0
+    noteLabel.TextStrokeTransparency = 0.4
+    noteLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    noteLabel.TextXAlignment = Enum.TextXAlignment.Left
+    noteLabel.TextYAlignment = Enum.TextYAlignment.Top
+    noteLabel.TextWrapped = false
+    noteLabel.Text = "This won't work on server-sided games, but feel free to test it out. If you spot any bugs, let me know."
+    noteLabel.ZIndex = titleLabel.ZIndex + 1
+    noteLabel.Parent = titleLabel.Parent
+end)
+
+-- ============================================================
+-- CHAMS
+-- ============================================================
+
+local function createHighlight(player)
+    if player == LocalPlayer then return end
+    if HighlightObjects[player] then return end
+
+    local char = player.Character
+    if not char then return end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "ESP_Chams"
+    highlight.Adornee = char
+    highlight.FillColor = ChamsColor
+    highlight.OutlineColor = ChamsColor
+    highlight.FillTransparency = ChamsTransparency
+    highlight.OutlineTransparency = 0
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Enabled = ChamsEnabled
+    highlight.Parent = char
+
+    HighlightObjects[player] = highlight
+end
+
+local function removeHighlight(player)
+    local h = HighlightObjects[player]
+    if h then
+        h:Destroy()
+        HighlightObjects[player] = nil
+    end
+end
+
+local function applyChamsSettings()
+    for _, h in pairs(HighlightObjects) do
+        if h and h.Parent then
+            h.FillColor = ChamsColor
+            h.OutlineColor = ChamsColor
+            h.FillTransparency = ChamsTransparency
+            h.Enabled = ChamsEnabled
+        end
+    end
+end
+
+local function onPlayerAdded(player)
+    if player == LocalPlayer then return end
+
+    player.CharacterAdded:Connect(function(character)
+        task.wait(0.1)
+        removeHighlight(player)
+        createHighlight(player)
+    end)
+
+    if player.Character then
+        createHighlight(player)
+    end
+end
+
+local function onPlayerRemoving(player)
+    removeHighlight(player)
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+Players.PlayerRemoving:Connect(onPlayerRemoving)
+
+for _, player in ipairs(Players:GetPlayers()) do
+    if player ~= LocalPlayer then
+        onPlayerAdded(player)
+    end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(1)
+        for player, h in pairs(HighlightObjects) do
+            if not h or not h.Parent then
+                removeHighlight(player)
+                createHighlight(player)
+            end
+        end
+    end
+end)
+
+-- ============================================================
+-- FPS + PING MONITOR
+-- ============================================================
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "PerfMonitor"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 999999
+screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local container = Instance.new("Frame")
+container.Name = "Container"
+container.Size = UDim2.new(0, 160, 0, 44)
+container.Position = UDim2.new(0, 10, 0, 60)
+container.BackgroundTransparency = 1
+container.BorderSizePixel = 0
+container.Active = true
+container.Parent = screenGui
+
+local layout = Instance.new("UIListLayout")
+layout.FillDirection = Enum.FillDirection.Vertical
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Padding = UDim.new(0, 0)
+layout.Parent = container
+
+local padding = Instance.new("UIPadding")
+padding.PaddingLeft = UDim.new(0, 2)
+padding.Parent = container
+
+local pingLabel = Instance.new("TextLabel")
+pingLabel.Name = "PingLabel"
+pingLabel.Size = UDim2.new(1, 0, 0, 20)
+pingLabel.BackgroundTransparency = 1
+pingLabel.Font = Enum.Font.Code
+pingLabel.TextSize = 15
+pingLabel.TextColor3 = PingTextColor
+pingLabel.TextStrokeTransparency = 0.4
+pingLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+pingLabel.TextXAlignment = Enum.TextXAlignment.Left
+pingLabel.Text = "Ping: -- ms"
+pingLabel.LayoutOrder = 1
+pingLabel.Parent = container
+
+local fpsLabel = Instance.new("TextLabel")
+fpsLabel.Name = "FPSLabel"
+fpsLabel.Size = UDim2.new(1, 0, 0, 20)
+fpsLabel.BackgroundTransparency = 1
+fpsLabel.Font = Enum.Font.Code
+fpsLabel.TextSize = 15
+fpsLabel.TextColor3 = FPSTextColor
+fpsLabel.TextStrokeTransparency = 0.4
+fpsLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+fpsLabel.TextXAlignment = Enum.TextXAlignment.Left
+fpsLabel.Text = "FPS: --"
+fpsLabel.LayoutOrder = 2
+fpsLabel.Parent = container
+
+local dragging = false
+local dragStart, startPos
+
+local function updateDrag(input)
+    local delta = input.Position - dragStart
+    container.Position = UDim2.new(
+        startPos.X.Scale, startPos.X.Offset + delta.X,
+        startPos.Y.Scale, startPos.Y.Offset + delta.Y
+    )
+end
+
+container.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = container.Position
+
+        local inputChangedConn
+        inputChangedConn = input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+                if inputChangedConn then inputChangedConn:Disconnect() end
+            end
+        end)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch) then
+        updateDrag(input)
+    end
+end)
+
+local frameCount = 0
+local fpsElapsed = 0
+local currentFPS = 0
+local FPS_UPDATE_INTERVAL = 0.25
+
+RunService.RenderStepped:Connect(function(dt)
+    frameCount += 1
+    fpsElapsed += dt
+
+    if fpsElapsed >= FPS_UPDATE_INTERVAL then
+        currentFPS = math.floor(frameCount / fpsElapsed + 0.5)
+        frameCount = 0
+        fpsElapsed = 0
+
+        fpsLabel.Text = string.format("FPS: %d", currentFPS)
+
+        if currentFPS >= 55 then
+            fpsLabel.TextColor3 = Color3.fromRGB(0, 255, 128)
+        elseif currentFPS >= 30 then
+            fpsLabel.TextColor3 = Color3.fromRGB(255, 200, 0)
+        else
+            fpsLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+        end
+    end
+end)
+
+local function getPing()
+    local ok, ping = pcall(function()
+        return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+    end)
+    if ok and ping and ping > 0 then
+        return ping
+    end
+
+    local ok2, ping2 = pcall(function()
+        return Stats.Network:GetValue()
+    end)
+    if ok2 and ping2 then
+        return ping2
+    end
+
+    return nil
+end
+
+task.spawn(function()
+    while true do
+        local ping = getPing()
+        if ping then
+            pingLabel.Text = string.format("Ping: %d ms", math.floor(ping))
+
+            if ping <= 100 then
+                pingLabel.TextColor3 = Color3.fromRGB(0, 255, 128)
+            elseif ping <= 200 then
+                pingLabel.TextColor3 = Color3.fromRGB(255, 200, 0)
+            else
+                pingLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+            end
+        else
+            pingLabel.Text = "Ping: N/A"
+            pingLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+        end
+        task.wait(0.5)
+    end
+end)
+
+-- ============================================================
+-- HEAD HITBOX HELPERS
+-- ============================================================
+
+local function getTargetParts(model)
+    local parts = {}
+    for _, partName in ipairs(TARGET_PARTS) do
+        local part = model:FindFirstChild(partName, true)
+        if part and part:IsA("BasePart") then
+            table.insert(parts, part)
+        end
+    end
+    return parts
+end
+
+local function deepFindHead(model)
+    local found = {}
+    for _, d in ipairs(model:GetDescendants()) do
+        if d:IsA("BasePart") and d.Name == "Head" then
+            table.insert(found, d)
+        end
+    end
+    return found
+end
+
+local function hideFaceOnHead(headPart, store)
+    if not headPart then return end
+
+    for _, child in ipairs(headPart:GetChildren()) do
+        if child:IsA("Decal") then
+            table.insert(store.FaceDecals, {
+                Instance = child,
+                Transparency = child.Transparency,
+            })
+            child.Transparency = 1
+        end
+    end
+
+    for _, child in ipairs(headPart:GetChildren()) do
+        if child:IsA("Accessory") or child:IsA("BasePart") or child:IsA("BillboardGui") or child:IsA("SurfaceGui") then
+            if child ~= headPart then
+                if child:IsA("BasePart") then
+                    table.insert(store.FaceParts, {
+                        Instance = child,
+                        Transparency = child.Transparency,
+                        CanCollide = child.CanCollide,
+                    })
+                    child.Transparency = 1
+                    child.CanCollide = false
+                elseif child:IsA("BillboardGui") or child:IsA("SurfaceGui") then
+                    table.insert(store.FaceGuis, {
+                        Instance = child,
+                        Enabled = child.Enabled,
+                    })
+                    child.Enabled = false
+                end
+            end
+        end
+    end
+end
+
+local function restoreFaceOnHead(headPart, store)
+    if not headPart then return end
+
+    for _, data in ipairs(store.FaceDecals) do
+        if data.Instance and data.Instance.Parent then
+            data.Instance.Transparency = data.Transparency
+        end
+    end
+
+    for _, data in ipairs(store.FaceParts) do
+        if data.Instance and data.Instance.Parent then
+            data.Instance.Transparency = data.Transparency
+            data.Instance.CanCollide = data.CanCollide
+        end
+    end
+
+    for _, data in ipairs(store.FaceGuis) do
+        if data.Instance and data.Instance.Parent then
+            data.Instance.Enabled = data.Enabled
+        end
+    end
+end
+
+local function applyHitboxWithParts(model, store, parts)
+    if store[model] then return end
+    if #parts == 0 then return end
+
+    -- Unified transparency: always read the live global
+    local transparency = HITBOX_TRANSPARENCY
+    local size = HITBOX_SIZE
+
+    local dataList = {}
+    local faceStore = { FaceDecals = {}, FaceParts = {}, FaceGuis = {} }
+
+    for _, part in ipairs(parts) do
+        table.insert(dataList, {
+            Part = part,
+            Size = part.Size,
+            Transparency = part.Transparency,
+            CanCollide = part.CanCollide,
+            Massless = part.Massless,
+        })
+        local mult = PART_SIZE_MULTIPLIERS[part.Name] or 1.0
+        local finalSize = size * mult
+        part.Size = Vector3.new(finalSize, finalSize, finalSize)
+        part.Transparency = transparency
+        part.CanCollide = false
+        part.Massless = true
+
+        hideFaceOnHead(part, faceStore)
+    end
+
+    store[model] = {
+        PartData = dataList,
+        FaceStore = faceStore,
+    }
+end
+
+local function applyHitboxGeneric(model, store)
+    local parts = getTargetParts(model)
+    if #parts == 0 then parts = deepFindHead(model) end
+    applyHitboxWithParts(model, store, parts)
+end
+
+local function restoreHitboxGeneric(model, store)
+    local entry = store[model]
+    if not entry then return end
+
+    for _, data in ipairs(entry.PartData) do
+        local part = data.Part
+        if part and part.Parent then
+            part.Size = data.Size
+            part.Transparency = data.Transparency
+            part.CanCollide = data.CanCollide
+            part.Massless = data.Massless
+        end
+    end
+
+    for _, partData in ipairs(entry.PartData) do
+        local part = partData.Part
+        if part and part.Parent then
+            restoreFaceOnHead(part, entry.FaceStore)
+        end
+    end
+
+    store[model] = nil
+end
+
+local function restoreAllGeneric(store)
+    local models = {}
+    for model in pairs(store) do table.insert(models, model) end
+    for _, model in ipairs(models) do restoreHitboxGeneric(model, store) end
+end
+
+local function updateTransparencyGeneric(store, transparency)
+    for model, entry in pairs(store) do
+        if model.Parent then
+            for _, data in ipairs(entry.PartData) do
+                local part = data.Part
+                if part and part.Parent and part.Transparency ~= transparency then
+                    part.Transparency = transparency
+                end
+            end
+        end
+    end
+end
+
+local function updateSizeGeneric(store)
+    for model, entry in pairs(store) do
+        if model.Parent then
+            for _, data in ipairs(entry.PartData) do
+                local part = data.Part
+                if part and part.Parent then
+                    local mult = PART_SIZE_MULTIPLIERS[part.Name] or 1.0
+                    local finalSize = HITBOX_SIZE * mult
+                    local vec = Vector3.new(finalSize, finalSize, finalSize)
+                    if part.Size ~= vec then
+                        part.Size = vec
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- ============================================================
+-- NPC HEAD HITBOX
+-- ============================================================
+
+local function isNPC(model)
+    if not model or not model:IsA("Model") then return false end
+    if model == LocalPlayer.Character then return false end
+    if Players:GetPlayerFromCharacter(model) then return false end
+    local humanoid = model:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return false end
+    return #getTargetParts(model) > 0 or #deepFindHead(model) > 0
+end
+
+local function applyToAllNPCs()
+    for _, object in ipairs(Workspace:GetDescendants()) do
+        if object:IsA("Model") and isNPC(object) then
+            applyHitboxGeneric(object, modifiedNPC)
+        end
+    end
+end
+
+local function setNPCHitboxEnabled(enabled)
+    NPCHitboxEnabled = enabled
+    if NPCHitboxEnabled then applyToAllNPCs() else restoreAllGeneric(modifiedNPC) end
+end
+
+-- ============================================================
+-- PLAYER HEAD HITBOX
+-- ============================================================
+
+local function isPlayerCharacter(model)
+    if not model or not model:IsA("Model") then return false end
+    if model == LocalPlayer.Character then return false end
+    if not Players:GetPlayerFromCharacter(model) then return false end
+    local humanoid = model:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return false end
+    return #getTargetParts(model) > 0 or #deepFindHead(model) > 0
+end
+
+local function applyToAllPlayers()
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            if isPlayerCharacter(player.Character) then
+                applyHitboxGeneric(player.Character, modifiedPlayer)
+            end
+        end
+    end
+end
+
+local function setPlayerHitboxEnabled(enabled)
+    PlayerHitboxEnabled = enabled
+    if PlayerHitboxEnabled then applyToAllPlayers() else restoreAllGeneric(modifiedPlayer) end
+end
+
+-- ============================================================
+-- UNIFIED TRANSPARENCY SETTER (both NPC + Player)
+-- ============================================================
+
+local function setHitboxTransparency(value)
+    HITBOX_TRANSPARENCY = math.clamp(value, MIN_TRANS, MAX_TRANS)
+    if NPCHitboxEnabled then
+        updateTransparencyGeneric(modifiedNPC, HITBOX_TRANSPARENCY)
+    end
+    if PlayerHitboxEnabled then
+        updateTransparencyGeneric(modifiedPlayer, HITBOX_TRANSPARENCY)
+    end
+end
+
+-- ============================================================
+-- SHARED SIZE SETTER
+-- ============================================================
+
+local function setHitboxSize(newSize)
+    newSize = math.clamp(math.floor(tonumber(newSize) or HITBOX_SIZE), MIN_SIZE, MAX_SIZE)
+    if newSize == HITBOX_SIZE then return HITBOX_SIZE end
+    HITBOX_SIZE = newSize
+
+    if NPCHitboxEnabled then
+        updateSizeGeneric(modifiedNPC)
+    end
+    if PlayerHitboxEnabled then
+        updateSizeGeneric(modifiedPlayer)
+    end
+    return HITBOX_SIZE
+end
+
+-- ============================================================
+-- RAYFIELD GUI TABS
+-- ============================================================
+
+local ChamsTab = Window:CreateTab({ name = "Chams" })
+
+ChamsTab:CreateToggle({
+    Name = "Enable Chams",
+    CurrentValue = true,
+    Flag = "ChamsEnabled",
+    Callback = function(value)
+        ChamsEnabled = value
+        applyChamsSettings()
+    end,
+})
+
+ChamsTab:CreateColorPicker({
+    Name = "Chams Color",
+    Color = Color3.fromRGB(255, 0, 0),
+    Flag = "ChamsColor",
+    Callback = function(value)
+        ChamsColor = value
+        applyChamsSettings()
+    end,
+})
+
+ChamsTab:CreateSlider({
+    Name = "Chams Transparency",
+    Range = { 0, 1 },
+    Increment = 0.05,
+    Suffix = "",
+    CurrentValue = 1,
+    Flag = "ChamsTransparency",
+    Callback = function(value)
+        ChamsTransparency = value
+        applyChamsSettings()
+    end,
+})
+
+local HitboxTab = Window:CreateTab({ name = "Head Hitbox" })
+
+HitboxTab:CreateToggle({
+    Name = "NPC Head Hitbox",
+    CurrentValue = false,
+    Flag = "NPCHitboxEnabled",
+    Callback = function(value)
+        setNPCHitboxEnabled(value)
+    end,
+})
+
+HitboxTab:CreateToggle({
+    Name = "Player Head Hitbox",
+    CurrentValue = false,
+    Flag = "PlayerHitboxEnabled",
+    Callback = function(value)
+        setPlayerHitboxEnabled(value)
+    end,
+})
+
+HitboxTab:CreateSlider({
+    Name = "Head Hitbox Transparency",
+    Range = { 0, 1 },
+    Increment = 0.05,
+    Suffix = "",
+    CurrentValue = 0.5,
+    Flag = "HitboxTransparency",
+    Callback = function(value)
+        setHitboxTransparency(value)
+    end,
+})
+
+HitboxTab:CreateSlider({
+    Name = "Head Hitbox Size",
+    Range = { MIN_SIZE, MAX_SIZE },
+    Increment = 1,
+    Suffix = " studs",
+    CurrentValue = HITBOX_SIZE,
+    Flag = "HitboxSize",
+    Callback = function(value)
+        setHitboxSize(value)
+    end,
+})
+
+HitboxTab:CreateSection({ name = "Info" })
+
+HitboxTab:CreateParagraph({
+    Title = "How it works",
+    Content = "Expands only the Head part of every NPC / Player on your client. Face decals & accessories are hidden automatically. Real-time tracking — new characters are picked up automatically.",
+})
+
+-- ============================================================
+-- REAL-TIME TRACKING
+-- ============================================================
+
+local function headHasHitbox(model, expectedSize)
+    local parts = getTargetParts(model)
+    if #parts == 0 then parts = deepFindHead(model) end
+    if #parts == 0 then return false end
+    local expected = Vector3.new(expectedSize, expectedSize, expectedSize)
+    for _, part in ipairs(parts) do
+        if part and part.Parent and part.Size ~= expected then
+            return false
+        end
+    end
+    return true
+end
+
+local function ensurePlayerHitbox(player)
+    if not PlayerHitboxEnabled then return end
+    if player == LocalPlayer then return end
+
+    local char = player.Character
+    if not char then return end
+
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return end
+
+    local parts = getTargetParts(char)
+    if #parts == 0 then parts = deepFindHead(char) end
+    if #parts == 0 then return end
+
+    local entry = modifiedPlayer[char]
+    if entry then
+        if headHasHitbox(char, HITBOX_SIZE) then
+            for _, data in ipairs(entry.PartData) do
+                local part = data.Part
+                if part and part.Parent and part.Transparency ~= HITBOX_TRANSPARENCY then
+                    part.Transparency = HITBOX_TRANSPARENCY
+                end
+            end
+            return
+        end
+        restoreHitboxGeneric(char, modifiedPlayer)
+    end
+
+    applyHitboxWithParts(char, modifiedPlayer, parts)
+end
+
+local function onPlayerJoinAutoApply(player)
+    if player == LocalPlayer then return end
+
+    player.CharacterAdded:Connect(function(character)
+        for model, _ in pairs(modifiedPlayer) do
+            if Players:GetPlayerFromCharacter(model) == player and model ~= character then
+                restoreHitboxGeneric(model, modifiedPlayer)
+            end
+        end
+
+        if not PlayerHitboxEnabled then return end
+
+        for i = 1, 6 do
+            task.wait(0.1)
+            if not PlayerHitboxEnabled then break end
+            if not player.Character then break end
+            ensurePlayerHitbox(player)
+            if modifiedPlayer[player.Character] then break end
+        end
+    end)
+
+    if PlayerHitboxEnabled and player.Character then
+        ensurePlayerHitbox(player)
+    end
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+    if player ~= LocalPlayer then
+        onPlayerJoinAutoApply(player)
+    end
+end
+Players.PlayerAdded:Connect(onPlayerJoinAutoApply)
+
+Workspace.DescendantAdded:Connect(function(desc)
+    if not (NPCHitboxEnabled or PlayerHitboxEnabled) then return end
+
+    if desc.Name == "Head" and desc:IsA("BasePart") then
+        local model = desc.Parent
+        while model and not model:IsA("Model") do model = model.Parent end
+        if model and model:IsA("Model") then
+            task.defer(function()
+                task.wait(0.05)
+                if not model.Parent then return end
+
+                if NPCHitboxEnabled and isNPC(model) then
+                    applyHitboxGeneric(model, modifiedNPC)
+                end
+
+                if PlayerHitboxEnabled and isPlayerCharacter(model) then
+                    if not modifiedPlayer[model] or not headHasHitbox(model, HITBOX_SIZE) then
+                        if modifiedPlayer[model] then
+                            restoreHitboxGeneric(model, modifiedPlayer)
+                        end
+                        applyHitboxWithParts(model, modifiedPlayer, { desc })
+                    end
+                end
+            end)
+        end
+    end
+
+    if desc:IsA("Model") then
+        task.defer(function()
+            task.wait(0.1)
+            if not desc.Parent then return end
+            if NPCHitboxEnabled and isNPC(desc) then
+                applyHitboxGeneric(desc, modifiedNPC)
+            end
+            if PlayerHitboxEnabled then
+                local player = Players:GetPlayerFromCharacter(desc)
+                if player then
+                    ensurePlayerHitbox(player)
+                end
+            end
+        end)
+    end
+end)
+
+local NPC_SCAN_INTERVAL = 1.0
+local npcScanElapsed = 0
+
+task.spawn(function()
+    while true do
+        task.wait(0.2)
+
+        if PlayerHitboxEnabled then
+            local cleanup = {}
+            for model in pairs(modifiedPlayer) do
+                local humanoid = model.Parent and model:FindFirstChildOfClass("Humanoid")
+                if not model.Parent or not humanoid or humanoid.Health <= 0 then
+                    table.insert(cleanup, model)
+                end
+            end
+            for _, model in ipairs(cleanup) do
+                restoreHitboxGeneric(model, modifiedPlayer)
+            end
+
+            for _, player in ipairs(Players:GetPlayers()) do
+                if player ~= LocalPlayer and player.Character then
+                    local char = player.Character
+                    local humanoid = char:FindFirstChildOfClass("Humanoid")
+                    if humanoid and humanoid.Health > 0 then
+                        local entry = modifiedPlayer[char]
+                        if not entry then
+                            local parts = getTargetParts(char)
+                            if #parts == 0 then parts = deepFindHead(char) end
+                            if #parts > 0 then
+                                applyHitboxWithParts(char, modifiedPlayer, parts)
+                            end
+                        else
+                            if not headHasHitbox(char, HITBOX_SIZE) then
+                                restoreHitboxGeneric(char, modifiedPlayer)
+                                local parts = getTargetParts(char)
+                                if #parts == 0 then parts = deepFindHead(char) end
+                                if #parts > 0 then
+                                    applyHitboxWithParts(char, modifiedPlayer, parts)
+                                end
+                            else
+                                for _, data in ipairs(entry.PartData) do
+                                    local part = data.Part
+                                    if part and part.Parent and part.Transparency ~= HITBOX_TRANSPARENCY then
+                                        part.Transparency = HITBOX_TRANSPARENCY
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        npcScanElapsed += 0.2
+        if NPCHitboxEnabled and npcScanElapsed >= NPC_SCAN_INTERVAL then
+            npcScanElapsed = 0
+
+            local cleanup = {}
+            for model in pairs(modifiedNPC) do
+                local humanoid = model.Parent and model:FindFirstChildOfClass("Humanoid")
+                if not model.Parent or not humanoid or humanoid.Health <= 0 then
+                    table.insert(cleanup, model)
+                end
+            end
+            for _, model in ipairs(cleanup) do
+                restoreHitboxGeneric(model, modifiedNPC)
+            end
+
+            for _, object in ipairs(Workspace:GetDescendants()) do
+                if object:IsA("Model") and isNPC(object) then
+                    local entry = modifiedNPC[object]
+                    if not entry then
+                        local parts = getTargetParts(object)
+                        if #parts == 0 then parts = deepFindHead(object) end
+                        if #parts > 0 then
+                            applyHitboxWithParts(object, modifiedNPC, parts)
+                        end
+                    else
+                        if not headHasHitbox(object, HITBOX_SIZE) then
+                            restoreHitboxGeneric(object, modifiedNPC)
+                            local parts = getTargetParts(object)
+                            if #parts == 0 then parts = deepFindHead(object) end
+                            if #parts > 0 then
+                                applyHitboxWithParts(object, modifiedNPC, parts)
+                            end
+                        else
+                            for _, data in ipairs(entry.PartData) do
+                                local part = data.Part
+                                if part and part.Parent and part.Transparency ~= HITBOX_TRANSPARENCY then
+                                    part.Transparency = HITBOX_TRANSPARENCY
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+applyChamsSettings()
